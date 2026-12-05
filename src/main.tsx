@@ -1,0 +1,1 @@
+import React from 'react';import ReactDOM from 'react-dom/client';import App from './App';import './index.css';import {installAppIcons} from './utils/appIcons';installAppIcons();ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
