@@ -7,6 +7,13 @@ import { getSupabaseClient, isSupabaseConfigured } from '../lib/supabaseClient';
 
 type Props = { data: WbsData; onClose: () => void; onImport: (d: WbsData) => void; onMerge: (d: WbsData) => void; onProject: (p: Partial<WbsData['project']>) => void };
 
+function withTimeout<T>(request: Promise<T>, milliseconds: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(message)), milliseconds);
+    request.then(value => { window.clearTimeout(timer); resolve(value); }, error => { window.clearTimeout(timer); reject(error); });
+  });
+}
+
 export function SettingsModal({ data, onClose, onImport, onMerge, onProject }: Props) {
   const [session, setSession] = useState<Session | null>(null);
   const [email, setEmail] = useState('');
@@ -34,16 +41,14 @@ export function SettingsModal({ data, onClose, onImport, onMerge, onProject }: P
     if (!email.trim() || !password) { setError('メールアドレスとパスワードを入力してください。'); return; }
     setAuthBusy(true);
     try {
-      if (authMode === 'login') {
-        const { error: authError } = await client.auth.signInWithPassword({ email: email.trim(), password });
-        if (authError) throw authError;
-        setAuthMessage('ログインしました。データ同期を開始します。');
-      } else {
-        const { data: result, error: authError } = await client.auth.signUp({ email: email.trim(), password });
-        if (authError) throw authError;
-        if (result.session) setAuthMessage('アカウントを作成し、ログインしました。データ同期を開始します。');
-        else setAuthMessage('確認メールを送信しました。メール内のリンクで認証してからログインしてください。');
-      }
+      const authRequest = authMode === 'login'
+        ? client.auth.signInWithPassword({ email: email.trim(), password })
+        : client.auth.signUp({ email: email.trim(), password });
+      const result = await withTimeout(authRequest, 15000, '認証サーバーから15秒以内に応答がありません。通信状態とSupabase URLを確認してください。');
+      if (result.error) throw result.error;
+      if (authMode === 'login') setAuthMessage('ログインしました。データ同期を開始します。');
+      else if ('session' in result.data && result.data.session) setAuthMessage('アカウントを作成し、ログインしました。データ同期を開始します。');
+      else setAuthMessage('確認メールを送信しました。メール内のリンクで認証してからログインしてください。');
       setPassword('');
     } catch (e) {
       setError(e instanceof Error ? e.message : '認証に失敗しました。');
@@ -53,7 +58,11 @@ export function SettingsModal({ data, onClose, onImport, onMerge, onProject }: P
   const signOut = async () => {
     if (!client) return;
     setAuthBusy(true); setError('');
-    try { const { error: signOutError } = await client.auth.signOut({ scope: 'local' }); if (signOutError) throw signOutError; setAuthMessage('ログアウトしました。データはこの端末に残っています。'); }
+    try {
+      const result = await withTimeout(client.auth.signOut({ scope: 'local' }), 15000, 'ログアウト処理が15秒以内に完了しませんでした。ページを再読み込みしてください。');
+      if (result.error) throw result.error;
+      setAuthMessage('ログアウトしました。データはこの端末に残っています。');
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'ログアウトに失敗しました。'); }
     finally { setAuthBusy(false); }
   };
