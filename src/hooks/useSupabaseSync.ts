@@ -21,7 +21,13 @@ export function useSupabaseSync(data:WbsData,onRemote:(d:WbsData)=>void){
 
  useEffect(()=>{
   const client=getSupabaseClient();if(!client){setStatus('local');setReady(false);return;}
-  const {data:authListener}=client.auth.onAuthStateChange(()=>setAuthVersion(v=>v+1));
+  const {data:authListener}=client.auth.onAuthStateChange((event)=>{
+   // Pause queued writes immediately when the auth session changes.
+   window.clearTimeout(timer.current);
+   setReady(false);
+   if(event==='SIGNED_OUT'){setConflict(null);setStatus('local');last.current='';}
+   setAuthVersion(v=>v+1);
+  });
   let active=true;let channel:ReturnType<typeof subscribeProject>=null;
   const bootstrap=async()=>{
    try{
@@ -52,7 +58,7 @@ export function useSupabaseSync(data:WbsData,onRemote:(d:WbsData)=>void){
      },250);
     });
     setReady(true);setStatus('synced');
-   }catch(error){if(active){if(error instanceof SyncConflictError){try{const remote=await loadUserProject();if(remote)setConflict({local:dataRef.current,remote});}catch{/* keep retry status */}}setReady(true);setStatus('pending');}}
+   }catch(error){if(active){console.error('[Supabase sync] 初期読み込みに失敗しました:',error);if(error instanceof SyncConflictError){try{const remote=await loadUserProject();if(remote)setConflict({local:dataRef.current,remote});}catch(readError){console.error('[Supabase sync] 競合データの再取得に失敗しました:',readError);}}setReady(true);setStatus(error instanceof SyncConflictError?'pending':'error');}}
   };
   void bootstrap();
   return()=>{active=false;authListener.subscription.unsubscribe();window.clearTimeout(remoteTimer.current);if(channel)void client.removeChannel(channel);};
@@ -66,12 +72,12 @@ export function useSupabaseSync(data:WbsData,onRemote:(d:WbsData)=>void){
   timer.current=window.setTimeout(async()=>{
    if(!navigator.onLine){setStatus('offline');return;}
    try{setStatus('syncing');await pushProject(data);last.current=serialized;setStatus('synced');}
-   catch(error){if(error instanceof SyncConflictError){try{const remote=await loadUserProject();if(remote)setConflict({local:data,remote});}catch{/* retry on next change */}}setStatus('pending');}
+   catch(error){console.error('[Supabase sync] データ送信に失敗しました:',error);if(error instanceof SyncConflictError){try{const remote=await loadUserProject();if(remote)setConflict({local:data,remote});}catch(readError){console.error('[Supabase sync] 競合データの再取得に失敗しました:',readError);}}setStatus(error instanceof SyncConflictError?'pending':'error');}
   },500);
   return()=>window.clearTimeout(timer.current);
  },[data,ready,conflict]);
 
- useEffect(()=>{const online=async()=>{setStatus('pending');if(conflictRef.current)return;try{setStatus('syncing');const current=dataRef.current;await pushProject(current);last.current=serialize(current);setStatus('synced');}catch(error){if(error instanceof SyncConflictError){try{const remote=await loadUserProject();if(remote)setConflict({local:dataRef.current,remote});}catch{/* keep pending state */}}setStatus('pending');}};const offline=()=>setStatus('offline');window.addEventListener('online',online);window.addEventListener('offline',offline);return()=>{window.removeEventListener('online',online);window.removeEventListener('offline',offline);};},[]);
+ useEffect(()=>{const online=async()=>{setStatus('pending');if(conflictRef.current)return;try{setStatus('syncing');const current=dataRef.current;await pushProject(current);last.current=serialize(current);setStatus('synced');}catch(error){console.error('[Supabase sync] オンライン復帰後の同期に失敗しました:',error);if(error instanceof SyncConflictError){try{const remote=await loadUserProject();if(remote)setConflict({local:dataRef.current,remote});}catch(readError){console.error('[Supabase sync] 競合データの再取得に失敗しました:',readError);}}setStatus(error instanceof SyncConflictError?'pending':'error');}};const offline=()=>setStatus('offline');window.addEventListener('online',online);window.addEventListener('offline',offline);return()=>{window.removeEventListener('online',online);window.removeEventListener('offline',offline);};},[]);
  const resolveConflict=useCallback(async(choice:'server'|'local'|'backup')=>{
   if(!conflict)return;
   try{

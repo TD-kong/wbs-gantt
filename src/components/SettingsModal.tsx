@@ -53,7 +53,7 @@ export function SettingsModal({ data, onClose, onImport, onMerge, onProject }: P
   const signOut = async () => {
     if (!client) return;
     setAuthBusy(true); setError('');
-    try { const { error: signOutError } = await client.auth.signOut(); if (signOutError) throw signOutError; setAuthMessage('ログアウトしました。データはこの端末に残っています。'); }
+    try { const { error: signOutError } = await client.auth.signOut({ scope: 'local' }); if (signOutError) throw signOutError; setAuthMessage('ログアウトしました。データはこの端末に残っています。'); }
     catch (e) { setError(e instanceof Error ? e.message : 'ログアウトに失敗しました。'); }
     finally { setAuthBusy(false); }
   };
